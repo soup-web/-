@@ -108,8 +108,4 @@ ClipboardHistory/
 - `clipboard.db` — SQLite 数据库
 - `images\` — 图片文件
 
-数据完全本地化，无需网络连接。
-
-## 📄 License
-
-MIT License
+数据完全本地化，无需网络连接
