@@ -13,7 +13,7 @@
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMenu,
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QPixmap
@@ -88,9 +88,7 @@ class CardWidget(QFrame):
         label = QLabel(text)
         label.setObjectName("CardContent")
         label.setWordWrap(True)
-        label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        label.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(label)
 
     def _add_image_content(self, layout: QVBoxLayout):
@@ -118,9 +116,40 @@ class CardWidget(QFrame):
         layout.addWidget(img_label)
 
     def mousePressEvent(self, event):
-        """点击卡片 → 复制内容到剪贴板。"""
-        # 不让按钮区域的点击触发复制（按钮有独立的事件处理）
-        self._on_copy(self.record)
+        """左键点击卡片 → 复制；右键点击 → 弹出操作菜单。"""
+        if event.button() == Qt.MouseButton.LeftButton:
+            # 按钮区域由按钮自身处理，不会走到这里
+            self._on_copy(self.record)
+            event.accept()
+        elif event.button() == Qt.MouseButton.RightButton:
+            self._show_context_menu(event.globalPosition().toPoint())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def _show_context_menu(self, global_pos):
+        """右键弹出操作菜单：复制 / 置顶 / 删除。"""
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background-color: white; border: 1px solid #E5E5E5;"
+            " border-radius: 6px; padding: 4px; }"
+            "QMenu::item { padding: 8px 24px; font-size: 13px; }"
+            "QMenu::item:selected { background-color: #E8F4FD; }"
+        )
+
+        copy_action = menu.addAction("复制")
+        pin_text = "取消置顶" if self.record.get("is_pinned") else "置顶"
+        pin_action = menu.addAction(pin_text)
+        menu.addSeparator()
+        delete_action = menu.addAction("删除")
+
+        chosen = menu.exec(global_pos)
+        if chosen == copy_action:
+            self._on_copy(self.record)
+        elif chosen == pin_action:
+            self._on_pin(self.record)
+        elif chosen == delete_action:
+            self._on_delete(self.record)
 
     @staticmethod
     def _format_time(iso_time: str) -> str:

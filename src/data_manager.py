@@ -87,56 +87,79 @@ class DataManager:
     #  记录写入
     # ================================================================
 
-    def add_text_record(self, text: str) -> bool:
+    def add_text_record(self, text: str) -> dict | None:
         """
         添加一条文字记录。
+
+        若内容已存在（哈希重复），不重复插入，而是更新时间戳将其提到最前。
 
         Args:
             text: 剪贴板中的文字内容
 
         Returns:
-            True 表示新增成功，False 表示内容重复（已忽略）
+            完整记录字典；内容为空等异常情况返回 None
         """
         data_hash = self._hash_text(text)
-
-        # 去重检查
-        if self._hash_exists(data_hash):
-            return False
-
         now = datetime.now().isoformat(sep=" ", timespec="milliseconds")
 
         with self._lock:
-            self._conn.execute(
-                """INSERT INTO clipboard_records
-                   (content_type, text_content, created_at, data_hash)
-                   VALUES ('text', ?, ?, ?)""",
-                (text, now, data_hash),
-            )
-            self._conn.commit()
-        return True
+            existing = self._conn.execute(
+                "SELECT id FROM clipboard_records WHERE data_hash = ? LIMIT 1",
+                (data_hash,),
+            ).fetchone()
 
-    def add_image_record(self, image_bytes: bytes) -> bool:
+            if existing:
+                # 内容已存在：更新时间戳，将其提到最前
+                self._conn.execute(
+                    "UPDATE clipboard_records SET created_at = ? WHERE data_hash = ?",
+                    (now, data_hash),
+                )
+                self._conn.commit()
+            else:
+                self._conn.execute(
+                    """INSERT INTO clipboard_records
+                       (content_type, text_content, created_at, data_hash)
+                       VALUES ('text', ?, ?, ?)""",
+                    (text, now, data_hash),
+                )
+                self._conn.commit()
+
+        return self._get_record_by_hash(data_hash)
+
+    def add_image_record(self, image_bytes: bytes) -> dict | None:
         """
         添加一条图片记录。
+
+        若图片已存在（哈希重复），不重复插入，而是更新时间戳将其提到最前。
 
         Args:
             image_bytes: 图片原始字节数据
 
         Returns:
-            True 表示新增成功，False 表示内容重复（已忽略）
+            完整记录字典；图片数据为空等异常情况返回 None
         """
         data_hash = self._hash_bytes(image_bytes)
-
-        # 去重检查
-        if self._hash_exists(data_hash):
-            return False
-
         now = datetime.now().isoformat(sep=" ", timespec="milliseconds")
-        # 用时间戳+哈希作为文件名，避免冲突
+
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT id FROM clipboard_records WHERE data_hash = ? LIMIT 1",
+                (data_hash,),
+            ).fetchone()
+
+            if existing:
+                # 图片已存在：更新时间戳，不重复写图片文件
+                self._conn.execute(
+                    "UPDATE clipboard_records SET created_at = ? WHERE data_hash = ?",
+                    (now, data_hash),
+                )
+                self._conn.commit()
+                return self._get_record_by_hash(data_hash)
+
+        # 新图片：先写文件，再插入数据库
         filename = f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{data_hash[:8]}.png"
         image_path = os.path.join(self._images_dir, filename)
 
-        # 写入图片文件
         with open(image_path, "wb") as f:
             f.write(image_bytes)
 
@@ -148,7 +171,8 @@ class DataManager:
                 (image_path, now, data_hash),
             )
             self._conn.commit()
-        return True
+
+        return self._get_record_by_hash(data_hash)
 
     # ================================================================
     #  记录查询
@@ -338,13 +362,13 @@ class DataManager:
     #  辅助方法
     # ================================================================
 
-    def _hash_exists(self, data_hash: str) -> bool:
-        """检查哈希值是否已存在于数据库（用于去重）。"""
+    def _get_record_by_hash(self, data_hash: str) -> dict | None:
+        """按哈希查询完整记录，不存在时返回 None。"""
         row = self._conn.execute(
-            "SELECT 1 FROM clipboard_records WHERE data_hash = ? LIMIT 1",
+            "SELECT * FROM clipboard_records WHERE data_hash = ? ORDER BY created_at DESC LIMIT 1",
             (data_hash,),
         ).fetchone()
-        return row is not None
+        return dict(row) if row else None
 
     @staticmethod
     def _hash_text(text: str) -> str:

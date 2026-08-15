@@ -78,8 +78,15 @@ class AutoStartManager:
             # 打包后的环境
             return sys.executable
 
-        # 开发环境：构造 "python.exe X:\path\to\main.py" 命令
+        # 开发环境：构造 "pythonw.exe X:\path\to\main.py" 命令
+        # 使用 pythonw.exe 避免开机时弹出命令行窗口
         main_script = os.path.abspath(
             os.path.join(os.path.dirname(__file__), "..", "main.py")
         )
-        return f'"{sys.executable}" "{main_script}"'
+        pythonw_path = os.path.join(
+            os.path.dirname(sys.executable), "pythonw.exe"
+        )
+        # 如果 pythonw.exe 不存在，回退到 python.exe
+        if not os.path.exists(pythonw_path):
+            pythonw_path = sys.executable
+        return f'"{pythonw_path}" "{main_script}"'

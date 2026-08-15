@@ -1,14 +1,22 @@
-' 历史剪贴板 — 静默启动脚本（不显示任何命令行窗口）
-' 双击此文件即可在后台启动程序
+' ClipboardHistory - Silent launcher
+' Double-click to start the app in background
 
 Set WshShell = CreateObject("WScript.Shell")
 Set FSO = CreateObject("Scripting.FileSystemObject")
 
-' 获取脚本所在目录
 ScriptDir = FSO.GetParentFolderName(WScript.ScriptFullName)
+WshShell.CurrentDirectory = ScriptDir
 
-' 启动 pythonw.exe（无窗口模式）
-WshShell.Run """" & ScriptDir & "\.venv\Scripts\pythonw.exe"" """ & ScriptDir & "\src\main.py""", 0, False
+pythonw = ScriptDir & "\.venv\Scripts\pythonw.exe"
+mainPy = ScriptDir & "\src\main.py"
+
+If FSO.FileExists(pythonw) And FSO.FileExists(mainPy) Then
+    WshShell.Run """" & pythonw & """ """ & mainPy & """", 0, False
+Else
+    MsgBox "Cannot find program files:" & vbCrLf & vbCrLf & _
+           "  pythonw.exe: " & pythonw & vbCrLf & _
+           "  main.py:     " & mainPy, 48, "Launch Failed"
+End If
 
 Set WshShell = Nothing
 Set FSO = Nothing

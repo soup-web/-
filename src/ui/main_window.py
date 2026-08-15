@@ -41,6 +41,7 @@ class MainWindow(QWidget):
         self.data_manager = data_manager
         self._app_controller = app_controller  # 用于退出程序
         self._card_widgets: list[CardWidget] = []
+        self._displayed_ids: set[int] = set()  # 当前已渲染的记录 ID 集合
         self._drag_pos: QPoint | None = None  # 窗口拖拽起始位置
         self._resize_edge: str | None = None  # 当前拖拽的窗口边缘
         self._resize_start_geom: QRect | None = None  # 拖拽开始时的窗口几何
@@ -53,15 +54,14 @@ class MainWindow(QWidget):
     # ================================================================
 
     def _setup_window(self):
-        """设置窗口属性：可调整大小、无边框、置顶。"""
+        """设置窗口属性：可调整大小、无边框、不置顶。"""
         self.setWindowTitle("剪贴板历史")
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
 
-        # 无边框 + 置顶
+        # 无边框工具窗口（不置顶，点击其他窗口时本窗口会退到其后）
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
         )
 
@@ -382,10 +382,14 @@ class MainWindow(QWidget):
     #  公共方法
     # ================================================================
 
-    def refresh_list(self, search_text: str = ""):
+    def refresh_list(self, search_text: str | None = None):
         """从数据库重新加载记录并刷新卡片列表。"""
+        if search_text is None:
+            # 未显式传搜索词时，保留当前搜索框内容，避免刷新时清空搜索
+            search_text = self.search_input.text()
         records = self.data_manager.get_records(search_text=search_text)
         self._clear_cards()
+        self._displayed_ids.clear()
 
         if not records:
             empty_label = QLabel("暂无剪贴板历史\n复制一些内容后就会出现在这里")
@@ -417,7 +421,40 @@ class MainWindow(QWidget):
             self.card_layout.insertWidget(self.card_layout.count() - 1, card)
             self._card_widgets.append(card)
 
+        self._displayed_ids.update(r["id"] for r in records)
         self.status_label.setText(f"共 {len(records)} 条记录")
+
+    def on_record_added(self, record: dict):
+        """
+        新增记录后的即时刷新。
+
+        无搜索、非置顶且列表非空时增量插入新卡片；其余情况（搜索中、
+        置顶、重复内容被提到最前、当前为空列表）回退到全量刷新。
+        """
+        if (
+            self.search_input.text()
+            or record.get("is_pinned")
+            or record["id"] in self._displayed_ids
+            or not self._displayed_ids
+        ):
+            self.refresh_list()
+            return
+
+        self._prepend_card(record)
+
+    def _prepend_card(self, record: dict):
+        """在普通卡片区顶部插入一张新卡片（增量刷新）。"""
+        card = CardWidget(
+            record,
+            on_copy=self._on_copy,
+            on_pin=self._on_pin,
+            on_delete=self._on_delete,
+        )
+        # 插入到索引 0，即普通卡片区最顶部（stretch 在布局末尾，不受影响）
+        self.card_layout.insertWidget(0, card)
+        self._card_widgets.append(card)
+        self._displayed_ids.add(record["id"])
+        self.status_label.setText(f"共 {len(self._displayed_ids)} 条记录")
 
     def show_and_focus(self):
         """显示窗口并聚焦搜索框。"""
@@ -479,20 +516,25 @@ class MainWindow(QWidget):
         self._card_widgets.clear()
 
     def _on_copy(self, record: dict):
-        """卡片点击：复制内容到剪贴板。"""
+        """卡片点击：复制内容到剪贴板（不自动隐藏，不触发重排）。"""
         from PySide6.QtWidgets import QApplication
         from PySide6.QtGui import QPixmap
 
         clipboard = QApplication.instance().clipboard()
+        wrote = False
 
         if record["content_type"] == "text":
             clipboard.setText(record["text_content"])
+            wrote = True
         elif record["content_type"] == "image" and record["image_path"]:
             pixmap = QPixmap(record["image_path"])
             if not pixmap.isNull():
                 clipboard.setPixmap(pixmap)
+                wrote = True
 
-        self.hide()
+        # 应用自身回填：同步监听器基线，避免被当作新复制而提到最前
+        if wrote and self._app_controller:
+            self._app_controller.on_self_copy()
 
     def _on_pin(self, record: dict):
         """置顶/取消置顶回调。"""
@@ -520,8 +562,15 @@ class MainWindow(QWidget):
         self._settings_win = SettingsWindow(
             self.data_manager,
             on_settings_changed=self._on_settings_changed,
+            on_hotkey_changed=self._on_hotkey_changed,
         )
         self._settings_win.show()
+
+    def _on_hotkey_changed(self, hotkey_str: str) -> bool:
+        """快捷键变更回调：转发给 AppController。"""
+        if self._app_controller:
+            return self._app_controller.change_hotkey(hotkey_str)
+        return False
 
     def _on_settings_changed(self):
         """设置变更后的回调。"""

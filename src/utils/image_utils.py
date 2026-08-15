@@ -11,6 +11,10 @@ import hashlib
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
 
+# 缩略图内存缓存：键为 (image_path, max_height)，避免每次刷新都重新加载缩放图片
+_thumbnail_cache: dict[tuple[str, int], QPixmap] = {}
+_THUMBNAIL_CACHE_MAX = 256  # 缓存上限，超出后淘汰最早插入的一项
+
 
 def pixmap_to_bytes(pixmap: QPixmap) -> bytes:
     """
@@ -47,6 +51,9 @@ def create_thumbnail(image_path: str, max_height: int = 200) -> QPixmap | None:
     """
     从图片文件路径生成缩略图。
 
+    带内存缓存：同一图片的缩略图只生成一次，后续直接复用，避免列表
+    刷新时反复加载缩放图片造成卡顿。
+
     Args:
         image_path: 原图文件路径
         max_height: 缩略图最大高度（像素），保持宽高比
@@ -54,14 +61,23 @@ def create_thumbnail(image_path: str, max_height: int = 200) -> QPixmap | None:
     Returns:
         缩略图 QPixmap，加载失败返回 None
     """
+    key = (image_path, max_height)
+    cached = _thumbnail_cache.get(key)
+    if cached is not None:
+        return cached
+
     pixmap = QPixmap(image_path)
     if pixmap.isNull():
         return None
 
     if pixmap.height() > max_height:
-        scaled = pixmap.scaledToHeight(
+        pixmap = pixmap.scaledToHeight(
             max_height, Qt.TransformationMode.SmoothTransformation
         )
-        return scaled
+
+    # 写入缓存（超出上限时先淘汰最早插入的一项）
+    if len(_thumbnail_cache) >= _THUMBNAIL_CACHE_MAX:
+        _thumbnail_cache.pop(next(iter(_thumbnail_cache)), None)
+    _thumbnail_cache[key] = pixmap
 
     return pixmap

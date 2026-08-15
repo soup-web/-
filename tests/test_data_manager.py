@@ -15,26 +15,56 @@ from data_manager import DataManager
 
 
 def test_add_text_record():
-    """测试添加文字记录（含去重）。"""
+    """测试添加文字记录（含去重提到最前）。"""
     tmpdir = tempfile.mkdtemp()
     try:
         dm = DataManager(data_dir=tmpdir)
-        assert dm.add_text_record("Hello World") is True
-        assert dm.add_text_record("Hello World") is False  # 重复
-        assert dm.add_text_record("Another text") is True
+        r1 = dm.add_text_record("Hello World")
+        assert r1 is not None and r1["text_content"] == "Hello World"
+        # 重复内容不新增，而是更新时间戳提到最前
+        r2 = dm.add_text_record("Hello World")
+        assert r2 is not None and r2["id"] == r1["id"]
+        assert dm.get_record_count() == 1
+        dm.add_text_record("Another text")
+        assert dm.get_record_count() == 2
         dm.close()
     finally:
         _cleanup_tmpdir(tmpdir)
 
 
 def test_add_image_record():
-    """测试添加图片记录（含去重）。"""
+    """测试添加图片记录（含去重提到最前）。"""
     tmpdir = tempfile.mkdtemp()
     try:
         dm = DataManager(data_dir=tmpdir)
         fake_image = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
-        assert dm.add_image_record(fake_image) is True
-        assert dm.add_image_record(fake_image) is False  # 重复
+        r1 = dm.add_image_record(fake_image)
+        assert r1 is not None and r1["content_type"] == "image"
+        # 重复图片不新增，而是更新时间戳提到最前
+        r2 = dm.add_image_record(fake_image)
+        assert r2 is not None and r2["id"] == r1["id"]
+        assert dm.get_record_count() == 1
+        dm.close()
+    finally:
+        _cleanup_tmpdir(tmpdir)
+
+
+def test_duplicate_moves_to_front():
+    """测试重复内容被提到最前（更新时间戳）。"""
+    tmpdir = tempfile.mkdtemp()
+    try:
+        dm = DataManager(data_dir=tmpdir)
+        dm.add_text_record("First")
+        time.sleep(0.02)
+        dm.add_text_record("Second")
+        # 重新复制"First"，应被提到最前
+        time.sleep(0.02)
+        dm.add_text_record("First")
+
+        records = dm.get_records()
+        non_pinned = [r for r in records if not r["is_pinned"]]
+        assert non_pinned[0]["text_content"] == "First"
+        assert dm.get_record_count() == 2
         dm.close()
     finally:
         _cleanup_tmpdir(tmpdir)
@@ -170,6 +200,9 @@ if __name__ == "__main__":
     test_add_image_record()
     print("  [PASS] test_add_image_record")
 
+    test_duplicate_moves_to_front()
+    print("  [PASS] test_duplicate_moves_to_front")
+
     test_get_records()
     print("  [PASS] test_get_records")
 
@@ -188,4 +221,4 @@ if __name__ == "__main__":
     test_record_count()
     print("  [PASS] test_record_count")
 
-    print("\n===== All 8 DataManager tests passed! =====")
+    print("\n===== All 9 DataManager tests passed! =====")
